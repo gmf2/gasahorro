@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Download MITERD fuel prices and write a compact data/stations.json."""
-import json, time, subprocess, urllib.request, datetime
+import json, time, subprocess, urllib.request, datetime, sys
 
 URL = "https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/"
 
@@ -30,11 +30,13 @@ def get_urllib(url):
 
 def fetch(url, rounds=3):
     last = None
+    saw_bad_content = False
     for i in range(rounds):
         for name, fn in (("curl", get_curl), ("urllib", get_urllib)):
             try:
                 raw = fn(url)
                 if "ListaEESSPrecio" not in raw or len(raw["ListaEESSPrecio"]) < 10000:
+                    saw_bad_content = True
                     raise ValueError("respuesta inesperada o incompleta del Ministerio")
                 print(f"descarga ok con {name}", flush=True)
                 return raw
@@ -43,7 +45,12 @@ def fetch(url, rounds=3):
                 detail = getattr(e, "stderr", b"")
                 print(f"ronda {i+1}/{rounds} {name} fallido: {e} {detail[-200:] if detail else ''}", flush=True)
         time.sleep(20 * (i + 1))
-    raise last
+    if saw_bad_content:
+        # El Ministerio responde pero el formato cambio: fallo real que hay que revisar.
+        raise last
+    # Servicio del Ministerio caido o inalcanzable: aviso sin fallar, se conservan los datos anteriores.
+    print("::warning::Servicio de precios del Ministerio caido; se conservan los datos anteriores", flush=True)
+    return None
 
 def fnum(s):
     if not s: return None
@@ -55,6 +62,8 @@ def fcoord(s):
     except (ValueError, AttributeError): return None
 
 raw = fetch(URL)
+if raw is None:
+    raise SystemExit(0)
 
 out = []
 for s in raw["ListaEESSPrecio"]:
